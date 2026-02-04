@@ -1,0 +1,155 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Description: 'Yuanbao Red Packet Attack Defense Demo High-concurrency atomic red packet
+  grabbing function using Redis Lua.
+
+  '
+Globals:
+  Function:
+    Timeout: 5
+    MemorySize: 128
+    LoggingConfig:
+      LogFormat: JSON
+Parameters:
+  RedisHost:
+    Type: String
+    Description: The endpoint address of the Redis (ElastiCache) server.
+    Default: host.docker.internal
+  RedisPort:
+    Type: String
+    Description: The port of the Redis server.
+    Default: '6379'
+  RedisPassword:
+    Type: String
+    Description: The password for the Redis server.
+    Default: ''
+  PayPalClientId:
+    Type: String
+    Description: PayPal Client ID for Payouts
+    Default: PLACEHOLDER_CLIENT_ID
+  PayPalClientSecret:
+    Type: String
+    Description: PayPal Client Secret for Payouts
+    Default: PLACEHOLDER_CLIENT_SECRET
+  PayPalMode:
+    Type: String
+    Description: sandbox or live
+    Default: sandbox
+Resources:
+  PayoutQueue:
+    Type: AWS::SQS::Queue
+  SQSVpcEndpoint:
+    Type: AWS::EC2::VPCEndpoint
+    Properties:
+      VpcId: vpc-01f5ea347f7d6c6b0
+      ServiceName:
+        Fn::Sub: com.amazonaws.${AWS::Region}.sqs
+      VpcEndpointType: Interface
+      PrivateDnsEnabled: true
+      SubnetIds:
+      - subnet-0a8f68bdfa5d90d8d
+      SecurityGroupIds:
+      - sg-0f73a929625bd4530
+  GrabRedPacketFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: GrabRedPacketFunction
+      Handler: app.lambda_handler
+      Runtime: python3.9
+      Architectures:
+      - x86_64
+      Environment:
+        Variables:
+          REDIS_HOST:
+            Ref: RedisHost
+          REDIS_PORT:
+            Ref: RedisPort
+          REDIS_PASSWORD:
+            Ref: RedisPassword
+          PAYOUT_QUEUE_URL:
+            Ref: PayoutQueue
+      Policies:
+      - SQSSendMessagePolicy:
+          QueueName:
+            Fn::GetAtt:
+            - PayoutQueue
+            - QueueName
+      VpcConfig:
+        SecurityGroupIds:
+        - sg-0f73a929625bd4530
+        SubnetIds:
+        - subnet-0a8f68bdfa5d90d8d
+      Events:
+        GrabPacket:
+          Type: Api
+          Properties:
+            Path: /grab
+            Method: post
+    Metadata:
+      SamResourceId: GrabRedPacketFunction
+  PayoutWorkerFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: PayoutWorkerFunction
+      Handler: payout_worker.lambda_handler
+      Runtime: python3.9
+      Architectures:
+      - x86_64
+      Environment:
+        Variables:
+          PAYPAL_CLIENT_ID:
+            Ref: PayPalClientId
+          PAYPAL_CLIENT_SECRET:
+            Ref: PayPalClientSecret
+          PAYPAL_MODE:
+            Ref: PayPalMode
+      Events:
+        SQSEvent:
+          Type: SQS
+          Properties:
+            Queue:
+              Fn::GetAtt:
+              - PayoutQueue
+              - Arn
+            BatchSize: 10
+    Metadata:
+      SamResourceId: PayoutWorkerFunction
+  InitRedisFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      Timeout: 30
+      CodeUri: InitRedisFunction
+      Handler: init_app.lambda_handler
+      Runtime: python3.9
+      Architectures:
+      - x86_64
+      Environment:
+        Variables:
+          REDIS_HOST:
+            Ref: RedisHost
+          REDIS_PORT:
+            Ref: RedisPort
+          REDIS_PASSWORD:
+            Ref: RedisPassword
+      VpcConfig:
+        SecurityGroupIds:
+        - sg-0f73a929625bd4530
+        SubnetIds:
+        - subnet-0a8f68bdfa5d90d8d
+    Metadata:
+      SamResourceId: InitRedisFunction
+Outputs:
+  GrabPacketApi:
+    Description: API Gateway endpoint URL for Prod stage for Grab Packet function
+    Value:
+      Fn::Sub: https://${ServerlessRestApi}.execute-api.${AWS::Region}.amazonaws.com/Prod/grab/
+  GrabPacketFunction:
+    Description: Grab Red Packet Lambda Function ARN
+    Value:
+      Fn::GetAtt:
+      - GrabRedPacketFunction
+      - Arn
+  PayoutQueueUrl:
+    Description: URL of the Payout SQS Queue
+    Value:
+      Ref: PayoutQueue

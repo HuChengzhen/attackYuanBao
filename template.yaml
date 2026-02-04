@@ -1,0 +1,123 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Description: >
+  Yuanbao Red Packet Attack Defense Demo
+  High-concurrency atomic red packet grabbing function using Redis Lua.
+
+Globals:
+  Function:
+    Timeout: 5
+    MemorySize: 128
+    # Logging Configuration
+    LoggingConfig:
+      LogFormat: JSON
+
+Parameters:
+  RedisHost:
+    Type: String
+    Description: The endpoint address of the Redis (ElastiCache) server.
+    Default: "host.docker.internal" # For local testing
+  RedisPort:
+    Type: String
+    Description: The port of the Redis server.
+    Default: "6379"
+  RedisPassword:
+    Type: String
+    Description: The password for the Redis server.
+    Default: "" # No password for standard ElastiCache demo
+
+Resources:
+  # SQS Queue for buffering Payouts
+  PayoutQueue:
+    Type: AWS::SQS::Queue
+
+  # VPC Endpoint for SQS (Required because Lambda is in Private Subnet without NAT)
+  SQSVpcEndpoint:
+    Type: AWS::EC2::VPCEndpoint
+    Properties:
+      VpcId: "vpc-01f5ea347f7d6c6b0"
+      ServiceName: !Sub "com.amazonaws.${AWS::Region}.sqs"
+      VpcEndpointType: Interface
+      PrivateDnsEnabled: true
+      SubnetIds:
+        - "subnet-0a8f68bdfa5d90d8d"
+      SecurityGroupIds:
+        - "sg-0f73a929625bd4530"
+
+  GrabRedPacketFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: src/
+      Handler: app.lambda_handler
+      Runtime: python3.9
+      Architectures:
+        - x86_64
+      Environment:
+        Variables:
+          REDIS_HOST: !Ref RedisHost
+          REDIS_PORT: !Ref RedisPort
+          REDIS_PASSWORD: !Ref RedisPassword
+          PAYOUT_QUEUE_URL: !Ref PayoutQueue
+      Policies:
+        - SQSSendMessagePolicy:
+            QueueName: !GetAtt PayoutQueue.QueueName
+      # VPC Configuration: Inside VPC to reach Redis
+      VpcConfig:
+        SecurityGroupIds:
+          - sg-0f73a929625bd4530
+        SubnetIds:
+          - subnet-0a8f68bdfa5d90d8d
+      Events:
+        GrabPacket:
+          Type: Api
+          Properties:
+            Path: /grab
+            Method: post
+
+  PayoutWorkerFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: src/
+      Handler: payout_worker.lambda_handler
+      Runtime: python3.9
+      Architectures:
+        - x86_64
+      # No Environment variables needed for the stub
+      # No VpcConfig: Runs outside VPC to access Internet (PayPal) - No longer needed, but keeping simple
+      Events:
+        SQSEvent:
+          Type: SQS
+          Properties:
+            Queue: !GetAtt PayoutQueue.Arn
+            BatchSize: 10
+
+  InitRedisFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      Timeout: 30
+      CodeUri: src/
+      Handler: init_app.lambda_handler
+      Runtime: python3.9
+      Architectures:
+        - x86_64
+      Environment:
+        Variables:
+          REDIS_HOST: !Ref RedisHost
+          REDIS_PORT: !Ref RedisPort
+          REDIS_PASSWORD: !Ref RedisPassword
+      VpcConfig:
+        SecurityGroupIds:
+          - sg-0f73a929625bd4530
+        SubnetIds:
+          - subnet-0a8f68bdfa5d90d8d
+
+Outputs:
+  GrabPacketApi:
+    Description: "API Gateway endpoint URL for Prod stage for Grab Packet function"
+    Value: !Sub "https://${ServerlessRestApi}.execute-api.${AWS::Region}.amazonaws.com/Prod/grab/"
+  GrabPacketFunction:
+    Description: "Grab Red Packet Lambda Function ARN"
+    Value: !GetAtt GrabRedPacketFunction.Arn
+  PayoutQueueUrl:
+    Description: "URL of the Payout SQS Queue"
+    Value: !Ref PayoutQueue

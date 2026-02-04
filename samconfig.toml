@@ -1,0 +1,15 @@
+version = 0.1
+
+[default.deploy.parameters]
+stack_name = "yuanbao-red-packet"
+resolve_s3 = true
+s3_prefix = "yuanbao-red-packet"
+region = "ap-east-1"
+confirm_changeset = true
+capabilities = "CAPABILITY_IAM"
+disable_rollback = true
+parameter_overrides = "RedisHost=\"yuanbao-red-packet-cluster.kxdbjv.0001.ape1.cache.amazonaws.com\" RedisPort=\"6379\" RedisPassword=\"\""
+image_repositories = []
+
+[default.global.parameters]
+region = "ap-east-1"
