@@ -1,3 +1,5 @@
+![YuanBao](./YuanBao.jpg)
+
 # Yuanbao Red Packet Attack Defense Demo (元宝红包高并发攻防演示)
 
 这是一个基于 AWS Serverless (SAM) 和 Redis (Lua) 构建的高并发红包抢夺系统演示。该项目展示了如何处理高并发下的数据一致性问题（超卖）、公平算法（二倍均值法）以及基本的安全防御措施（签名校验、风控、限流）。
